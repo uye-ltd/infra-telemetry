@@ -1,0 +1,69 @@
+# docker-stats: per-container CPU, memory, network, block I/O, PIDs, restarts and uptime from the
+# Docker API. It exists because the server's Docker uses the containerd snapshotter, for which
+# cAdvisor needs the containerd socket (root-equivalent); this receiver needs only the read-only
+# docker-proxy socket. Metrics go as OTLP to alloy-gateway, like any application's.
+#
+# Label contract (infra-observability dashboards and alerts depend on it): job="docker-stats",
+# `name` = container name, plus compose_project / compose_service when the container has them.
+
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  docker_stats:
+    endpoint: unix:///run/docker-proxy/docker.sock
+    collection_interval: 30s
+    timeout: 10s
+    container_labels_to_metric_labels:
+      com.docker.compose.project: compose_project
+      com.docker.compose.service: compose_service
+    metrics:
+      container.restarts:
+        enabled: true
+      container.uptime:
+        enabled: true
+      container.pids.count:
+        enabled: true
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  resource:
+    attributes:
+      - key: service.name
+        value: docker-stats
+        action: upsert
+  # Prometheus turns OTLP resource attributes into target_info, not series labels. Copy the
+  # identifying ones onto every data point.
+  transform:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["name"], resource.attributes["container.name"])
+          - set(datapoint.attributes["image"], resource.attributes["container.image.name"])
+          - set(datapoint.attributes["compose_project"], resource.attributes["compose_project"]) where resource.attributes["compose_project"] != nil
+          - set(datapoint.attributes["compose_service"], resource.attributes["compose_service"]) where resource.attributes["compose_service"] != nil
+  batch: {}
+
+exporters:
+  otlp_grpc:
+    endpoint: alloy-gateway:4317
+    tls:
+      insecure: true
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs:
+      encoding: json
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [docker_stats]
+      processors: [memory_limiter, resource, transform, batch]
+      exporters: [otlp_grpc]

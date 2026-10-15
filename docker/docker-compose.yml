@@ -1,0 +1,180 @@
+name: infra-telemetry
+
+# The infra-runner deployer runs Compose inside its own container. Configuration is baked into
+# signed images; state lives in named volumes. The only host bind mounts are absolute, read-only
+# system paths (/proc, /sys, /, the journal and the Docker socket for docker-proxy): the Docker
+# daemon resolves absolute sources on the host, so they mean the same thing under the deployer.
+# Relative bind mounts are forbidden (tests/config.sh).
+#
+# There are no secrets in this project.
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # Read-only, path-allowlisted Docker API as a unix socket in the docker-proxy volume.
+  docker-proxy:
+    <<: *hardening
+    image: ghcr.io/uye-ltd/docker-proxy:${DOCKER_PROXY_TAG:-latest}
+    pull_policy: never
+    build:
+      context: ./docker-proxy
+    mem_limit: 64m
+    network_mode: none
+    # Owner of the mode-0600 socket; alloy-node and docker-stats run with the same uid.
+    user: "473:473"
+    # Read access to /var/run/docker.sock (root:docker 0660). The default is nogroup, which fails
+    # closed: Ansible writes the host's docker GID into docker/.env.
+    group_add:
+      - "${DOCKER_GID:-65534}"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true
+      - docker-proxy:/run/docker-proxy
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  alloy-node:
+    <<: *hardening
+    image: ghcr.io/uye-ltd/alloy-node:${ALLOY_NODE_TAG:-latest}
+    pull_policy: never
+    build:
+      context: ./alloy-node
+    mem_limit: 384m
+    # Host network: interface counters, probes on 127.0.0.1 and direct reach to containers on
+    # telemetry-net. Host PID namespace: /host/proc/1 is the host's init (mount table, netns).
+    network_mode: host
+    pid: host
+    user: "473:473"
+    # The journal is root:systemd-journal 0640. The default is nogroup (journal unreadable,
+    # everything else works); Ansible writes the host's systemd-journal GID into docker/.env.
+    group_add:
+      - "${JOURNAL_GID:-65534}"
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - --server.http.listen-addr=${ALLOY_NODE_LISTEN:-127.0.0.1:12345}
+    environment:
+      PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:-http://127.0.0.1:9090/api/v1/write}
+      LOKI_PUSH_URL: ${LOKI_PUSH_URL:-http://127.0.0.1:3100/loki/api/v1/push}
+      PROBE_DEPLOYER_URL: ${PROBE_DEPLOYER_URL:-http://127.0.0.1:8080/health}
+      PROBE_EDGE_URL: ${PROBE_EDGE_URL:-http://127.0.0.1/healthz}
+      TELEMETRY_NET: ${TELEMETRY_NET:-telemetry-net}
+    volumes:
+      - type: bind
+        source: /proc
+        target: /host/proc
+        read_only: true
+      - type: bind
+        source: /sys
+        target: /host/sys
+        read_only: true
+      # Docker requires rslave for a source that contains its data root. Local Docker Desktop
+      # cannot do rslave on /, so tests point HOST_ROOT_SOURCE at a subdirectory.
+      - type: bind
+        source: ${HOST_ROOT_SOURCE:-/}
+        target: /host/root
+        read_only: true
+        bind:
+          propagation: ${HOST_ROOT_PROPAGATION:-rslave}
+      - type: bind
+        source: ${JOURNAL_PATH:-/var/log/journal}
+        target: /var/log/journal
+        read_only: true
+      # Connecting to a unix socket needs no write access to the mount.
+      - docker-proxy:/run/docker-proxy:ro
+      - alloy-node-data:/var/lib/alloy/data
+    tmpfs:
+      - /tmp:size=32m
+    healthcheck:
+      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://${ALLOY_NODE_LISTEN:-127.0.0.1:12345}/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      docker-proxy:
+        condition: service_healthy
+
+  # Per-container metrics from the Docker API, sent as OTLP to alloy-gateway.
+  docker-stats:
+    <<: *hardening
+    image: ghcr.io/uye-ltd/docker-stats:${DOCKER_STATS_TAG:-latest}
+    pull_policy: never
+    build:
+      context: ./docker-stats
+    mem_limit: 128m
+    user: "473:473"
+    volumes:
+      - docker-proxy:/run/docker-proxy:ro
+    healthcheck:
+      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - telemetry
+    depends_on:
+      docker-proxy:
+        condition: service_healthy
+
+  alloy-gateway:
+    <<: *hardening
+    image: ghcr.io/uye-ltd/alloy-gateway:${ALLOY_GATEWAY_TAG:-latest}
+    pull_policy: never
+    build:
+      context: ./alloy-gateway
+    mem_limit: 256m
+    user: "473:473"
+    volumes:
+      - alloy-gateway-data:/var/lib/alloy/data
+    tmpfs:
+      - /tmp:size=32m
+    healthcheck:
+      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:12345/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      telemetry:
+        aliases: [alloy-gateway]
+      ingest: {}
+
+volumes:
+  docker-proxy:
+  alloy-node-data:
+  alloy-gateway-data:
+
+networks:
+  # Applications join this network to send OTLP to alloy-gateway and to be scraped by
+  # alloy-node. Internal: it gives no route to the internet. 172.21.0.0/16 belongs to the
+  # observability stack; infra-observability uses 172.21.0.0/25.
+  telemetry:
+    name: ${TELEMETRY_NET:-telemetry-net}
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${TELEMETRY_SUBNET:-172.21.1.0/24}
+  # Created by infra-observability: reaches Prometheus, Loki and Tempo only.
+  ingest:
+    name: ${OBSERVABILITY_INGEST_NET:-observability-ingest}
+    external: true

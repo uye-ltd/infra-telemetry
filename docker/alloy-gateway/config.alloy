@@ -1,0 +1,94 @@
+// alloy-gateway: the OTLP entry point for applications. Containers that join the internal
+// telemetry-net send OTLP to alloy-gateway:4317 (gRPC) or :4318 (HTTP). The gateway batches,
+// limits memory and forwards each signal to infra-observability over the internal
+// observability-ingest network. It holds no host access and no credentials.
+
+logging {
+	level  = "info"
+	format = "json"
+}
+
+otelcol.receiver.otlp "apps" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		metrics = [otelcol.processor.memory_limiter.default.input]
+		logs    = [otelcol.processor.memory_limiter.default.input]
+		traces  = [otelcol.processor.memory_limiter.default.input]
+	}
+}
+
+// Refuse data before the container's memory limit is reached; senders retry.
+otelcol.processor.memory_limiter "default" {
+	check_interval         = "1s"
+	limit_percentage       = 75
+	spike_limit_percentage = 20
+
+	output {
+		metrics = [otelcol.processor.batch.default.input]
+		logs    = [otelcol.processor.batch.default.input]
+		traces  = [otelcol.processor.batch.default.input]
+	}
+}
+
+otelcol.processor.batch "default" {
+	output {
+		metrics = [otelcol.exporter.otlphttp.prometheus.input]
+		logs    = [otelcol.exporter.otlphttp.loki.input]
+		traces  = [otelcol.exporter.otlphttp.tempo.input]
+	}
+}
+
+// otlphttp appends /v1/<signal> to each endpoint.
+otelcol.exporter.otlphttp "prometheus" {
+	client {
+		endpoint = coalesce(sys.env("PROMETHEUS_OTLP_URL"), "http://prometheus:9090/api/v1/otlp")
+	}
+}
+
+otelcol.exporter.otlphttp "loki" {
+	client {
+		endpoint = coalesce(sys.env("LOKI_OTLP_URL"), "http://loki:3100/otlp")
+	}
+}
+
+otelcol.exporter.otlphttp "tempo" {
+	client {
+		endpoint = coalesce(sys.env("TEMPO_OTLP_URL"), "http://tempo:4318")
+	}
+}
+
+// --- Self-monitoring -----------------------------------------------------------------------------
+
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "self" {
+	targets = prometheus.exporter.self.alloy.targets
+
+	rule {
+		target_label = "instance"
+		replacement  = "alloy-gateway"
+	}
+
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+}
+
+prometheus.scrape "self" {
+	targets    = discovery.relabel.self.output
+	forward_to = [prometheus.remote_write.backend.receiver]
+}
+
+prometheus.remote_write "backend" {
+	endpoint {
+		url = coalesce(sys.env("PROMETHEUS_REMOTE_WRITE_URL"), "http://prometheus:9090/api/v1/write")
+	}
+}

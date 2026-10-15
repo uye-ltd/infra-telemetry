@@ -1,0 +1,290 @@
+// alloy-node: the host-level collector. Runs in the host network and PID namespace with
+// read-only views of /proc, /sys, / and the journal, as uid 473 with no capabilities.
+// Docker metadata and logs come from docker-proxy's read-only unix socket. Per-container
+// resource metrics come from the docker-stats service (cAdvisor would need the containerd
+// socket on this host's containerd-snapshotter Docker).
+//
+// Everything is pushed to infra-observability on the host's loopback ports.
+// Label contract (alert rules and dashboards in infra-observability depend on it):
+//   job="node"      host metrics            job="docker-stats"  container metrics (docker-stats)
+//   job="blackbox"  HTTP probes, `probe`    job="docker"        container logs
+//   job="journal"   host journal            job="alloy"         collector self-metrics
+//   app targets:    job = uye.telemetry.job label, else the Compose service name
+
+logging {
+	level  = "info"
+	format = "json"
+}
+
+// --- Destinations -------------------------------------------------------------------------------
+
+prometheus.remote_write "backend" {
+	endpoint {
+		url = coalesce(sys.env("PROMETHEUS_REMOTE_WRITE_URL"), "http://127.0.0.1:9090/api/v1/write")
+	}
+}
+
+loki.write "backend" {
+	endpoint {
+		url = coalesce(sys.env("LOKI_PUSH_URL"), "http://127.0.0.1:3100/loki/api/v1/push")
+	}
+}
+
+// --- Host metrics --------------------------------------------------------------------------------
+
+prometheus.exporter.unix "host" {
+	procfs_path    = "/host/proc"
+	sysfs_path     = "/host/sys"
+	rootfs_path    = "/host/root"
+	udev_data_path = "/host/root/run/udev/data"
+
+	filesystem {
+		mount_points_exclude = "^/(dev|proc|sys|run/credentials/.+|var/lib/docker/.+|var/lib/containerd/.+)($|/)"
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|ramfs|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$"
+	}
+
+	netclass {
+		ignored_devices = "^(veth.*|br-.*|docker.*|lo)$"
+	}
+
+	netdev {
+		device_exclude = "^(veth.*|br-.*)$"
+	}
+}
+
+// Exporter targets carry job="integrations/<name>", which wins over job_name; set the contract
+// label explicitly.
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "node"
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = discovery.relabel.host.output
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.backend.receiver]
+}
+
+// --- Probes --------------------------------------------------------------------------------------
+
+prometheus.exporter.blackbox "probes" {
+	config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, valid_status_codes: [200] } } } }"
+
+	// 503 means a failed signature check, deploy or blocking plugin hook (infra-runner).
+	target {
+		name    = "infra-runner-deployer"
+		address = coalesce(sys.env("PROBE_DEPLOYER_URL"), "http://127.0.0.1:8080/health")
+		module  = "http_2xx"
+	}
+
+	target {
+		name    = "edge"
+		address = coalesce(sys.env("PROBE_EDGE_URL"), "http://127.0.0.1/healthz")
+		module  = "http_2xx"
+	}
+}
+
+discovery.relabel "probes" {
+	targets = prometheus.exporter.blackbox.probes.targets
+
+	rule {
+		source_labels = ["__param_target"]
+		target_label  = "target"
+	}
+
+	rule {
+		source_labels = ["job"]
+		regex         = "integrations/blackbox/(.+)"
+		target_label  = "probe"
+	}
+
+	rule {
+		target_label = "job"
+		replacement  = "blackbox"
+	}
+}
+
+prometheus.scrape "probes" {
+	targets         = discovery.relabel.probes.output
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.backend.receiver]
+}
+
+// --- Docker discovery: logs for every container, metrics for labelled ones -----------------------
+
+discovery.docker "containers" {
+	host             = "unix:///run/docker-proxy/docker.sock"
+	refresh_interval = "15s"
+}
+
+discovery.relabel "logs" {
+	targets = discovery.docker.containers.targets
+
+	// Ephemeral CI runner jobs: high churn, and job output is not service telemetry.
+	rule {
+		source_labels = ["__meta_docker_container_label_runner_managed"]
+		regex         = "true"
+		action        = "drop"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		target_label  = "compose_project"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "compose_service"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_log_stream"]
+		target_label  = "stream"
+	}
+}
+
+loki.source.docker "containers" {
+	host          = "unix:///run/docker-proxy/docker.sock"
+	targets       = discovery.relabel.logs.output
+	relabel_rules = discovery.relabel.logs.rules
+	labels        = {job = "docker"}
+	forward_to    = [loki.process.containers.receiver]
+}
+
+// On first start the Docker API replays each container's whole log. Loki rejects entries older
+// than a week (reject_old_samples_max_age), so drop them here instead of failing whole batches.
+loki.process "containers" {
+	stage.drop {
+		older_than          = "167h"
+		drop_counter_reason = "too_old"
+	}
+
+	forward_to = [loki.write.backend.receiver]
+}
+
+// Applications opt in with labels and must join telemetry-net, which is also where they send
+// OTLP. The host network reaches containers on that internal bridge directly.
+discovery.relabel "apps" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_uye_telemetry_scrape"]
+		regex         = "true"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_network_name"]
+		regex         = coalesce(sys.env("TELEMETRY_NET"), "telemetry-net")
+		action        = "keep"
+	}
+
+	// One target per exposed port is discovered; keep the port named by uye.telemetry.port.
+	rule {
+		source_labels = ["__meta_docker_port_private"]
+		target_label  = "__meta_docker_container_label_uye_telemetry_port"
+		action        = "keepequal"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_network_ip", "__meta_docker_port_private"]
+		separator     = ":"
+		target_label  = "__address__"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_uye_telemetry_path"]
+		regex         = "(/.+)"
+		target_label  = "__metrics_path__"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "job"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_uye_telemetry_job"]
+		regex         = "(.+)"
+		target_label  = "job"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "instance"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		target_label  = "compose_project"
+	}
+}
+
+prometheus.scrape "apps" {
+	targets         = discovery.relabel.apps.output
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.backend.receiver]
+}
+
+// --- Host journal --------------------------------------------------------------------------------
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "level"
+	}
+
+	rule {
+		source_labels = ["__journal_syslog_identifier"]
+		target_label  = "syslog_identifier"
+	}
+}
+
+loki.source.journal "host" {
+	path          = "/var/log/journal"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.journal.rules
+	labels        = {job = "journal"}
+	forward_to    = [loki.write.backend.receiver]
+}
+
+// --- Self-monitoring -----------------------------------------------------------------------------
+
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "self" {
+	targets = prometheus.exporter.self.alloy.targets
+
+	rule {
+		target_label = "instance"
+		replacement  = "alloy-node"
+	}
+
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+}
+
+prometheus.scrape "self" {
+	targets    = discovery.relabel.self.output
+	forward_to = [prometheus.remote_write.backend.receiver]
+}
