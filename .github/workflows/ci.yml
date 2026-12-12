@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check Compose privileges, host mounts and descriptors
+      - name: Check Compose privileges and host mounts
         run: tests/config.sh
 
       - name: Validate and format-check Alloy and Collector configs
@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
       # A real Linux host: also covers the rslave root mount, filesystem metrics and journald.
-      - name: Deploy like the deployer and check every collection path
+      - name: Start services one by one and check every collection path
         run: tests/stack.sh
 
   build:
@@ -95,10 +95,11 @@ jobs:
           push: true
           provenance: false
           sbom: false
+          labels: org.opencontainers.image.revision=${{ github.sha }}
 
       - name: Sign image
-        # Signed by digest, not tag. The deployer verifies this workflow's OIDC identity, so every
-        # descriptor's PLUGIN_CERT_IDENTITY ends in ci.yml@refs/heads/main.
+        # Signed by digest, not tag. The infra-ansible executor verifies this workflow's OIDC identity
+        # (ci.yml@refs/heads/main).
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"

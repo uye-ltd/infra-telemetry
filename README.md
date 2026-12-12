@@ -22,20 +22,13 @@ Join `telemetry-net` and send OTLP to `http://alloy-gateway:4318`, or expose a p
 
 ## Server setup
 
-Registration is automated by infra-ansible (`playbooks/observability.yml`), after
-infra-observability. By hand:
-
-```bash
-sudo -u ghrunner bash -c 'INSTALL_DIR=/home/ghrunner/infra-telemetry bash scripts/bootstrap.sh'
-# Append ../infra-telemetry/deploy/docker-compose.infra-runner.yml to infra-runner's COMPOSE_FILE,
-# set TELEMETRY_COMPOSE_DIR there, then recreate the deployer.
-```
-
-Journald must be persistent (`/var/log/journal`). Never build images on the server. See
+Deployed by the infra-ansible executor (`playbooks/telemetry.yml`, after
+`playbooks/observability.yml`), which verifies each signed image and starts the services in
+dependency order. Journald must be persistent (`/var/log/journal`). Never build images on the server. See
 [AGENTS.md](AGENTS.md) for the privilege model and checks.
 
 ## Development
 
 ```bash
-make test   # config + lint + deployer-style stack test against a stand-in backend
+make test   # config + lint + stack test against a stand-in backend
 ```

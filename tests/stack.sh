@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end: build the four images and start them the way infra-runner's deployer does (Compose
-# inside a container, talking to a socket proxy, `up -d --no-deps` per descriptor in order),
+# End-to-end: build the four images and start them one service at a time with Compose
+# inside a container talking to a socket proxy (`up -d --no-deps`, in dependency order),
 # against a stand-in backend made of the same upstream Prometheus, Loki and Tempo images that
 # infra-observability wraps. Then check every collection path, the Docker API allowlist and the
 # network isolation.
@@ -73,25 +73,27 @@ docker run -d --name "$pfx-tempo" --network "$ingest_net" --network-alias tempo 
   if [ "$desktop" = true ]; then printf 'HOST_ROOT_SOURCE=/etc\nHOST_ROOT_PROPAGATION=rprivate\n'; fi
 } > "$root/docker/.env"
 
-# --- Deploy like infra-runner: Compose runs in a container against a socket proxy, one service
-# per descriptor in /plugins order, with --no-deps.
+# --- Compose runs in a container against a socket proxy, one service at a time with --no-deps.
 DOCKER_HOST='' docker compose -p "$project" -f "$root/docker/docker-compose.yml" build
-# As in infra-runner, the deployer reaches its proxy over a private network.
+# The Compose container reaches its proxy over a private network.
 docker network create --subnet "${TEST_DEPLOYER_SUBNET:-10.251.2.0/24}" "$pfx-deployer" >/dev/null
 docker run -d --name "$pfx-proxy" --network "$pfx-deployer" -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -e CONTAINERS=1 -e NETWORKS=1 -e IMAGES=1 -e VOLUMES=1 -e POST=1 -e DELETE=1 -e INFO=1 "$socket_proxy" >/dev/null
-# Stand-in for the deployer image: Docker CLI with Compose, plus bash for hooks (the deployer runs
-# hooks with bash).
+# Docker CLI with Compose, plus bash.
 printf 'FROM %s\nRUN apk add --no-cache bash\n' "$docker_cli" | docker build -q -t "$pfx-deployer" - >/dev/null
 deployer() {
   docker run --rm --network "$pfx-deployer" -v "$root:/workspace-telemetry:ro" -e "DOCKER_HOST=tcp://$pfx-proxy:2375" \
-    -e "TELEMETRY_PROJECT=$project" -e WAIT_HEALTHY_TIMEOUT=120 "$pfx-deployer" "$@"
+    "$pfx-deployer" "$@"
 }
 for _ in {1..30}; do deployer docker info >/dev/null 2>&1 && break; sleep 1; done
 for service in docker-proxy alloy-gateway docker-stats alloy-node; do
   deployer docker compose --project-name "$project" --project-directory /workspace-telemetry/docker up -d --no-deps "$service"
-  # The hook runs where the deployer runs it: inside the container, through the proxy.
-  deployer bash /workspace-telemetry/scripts/wait-healthy.sh "$service"
+  for _ in {1..40}; do
+    id="$(deployer docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service")"
+    [ -z "$id" ] || [ "$(deployer docker inspect "$id" --format '{{.State.Health.Status}}')" != healthy ] || break
+    sleep 3
+  done
+  [ -n "${id:-}" ] && [ "$(deployer docker inspect "$id" --format '{{.State.Health.Status}}')" = healthy ] || fail "$service did not become healthy"
 done
 
 for id in $(docker ps -q --filter "label=com.docker.compose.project=$project"); do
@@ -163,4 +165,4 @@ for target in alloy-gateway:12345 prometheus:9090 loki:3100 tempo:4318 1.1.1.1:4
   if probe "$target"; then fail "telemetry-net reaches $target"; fi
 done
 
-echo 'Collectors deploy like the deployer; host, container, app, log and OTLP paths reach the backend'
+echo 'Collectors start one by one; host, container, app, log and OTLP paths reach the backend'

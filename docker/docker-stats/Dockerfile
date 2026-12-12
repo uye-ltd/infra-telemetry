@@ -8,7 +8,7 @@ FROM docker.io/otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-docker-stats" \
-      org.opencontainers.image.description="Per-container metrics from the read-only Docker API for UYE infra, deployed via infra-runner"
+      org.opencontainers.image.description="Per-container metrics from the read-only Docker API for UYE infra, deployed by the infra-ansible executor"
 
 # The upstream image is distroless; static busybox gives the healthcheck an HTTP client.
 COPY --from=busybox /bin/busybox /bin/busybox

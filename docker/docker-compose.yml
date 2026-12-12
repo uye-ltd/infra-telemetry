@@ -1,9 +1,9 @@
 name: infra-telemetry
 
-# The infra-runner deployer runs Compose inside its own container. Configuration is baked into
+# Deployed by the infra-ansible executor (playbooks/telemetry.yml). Configuration is baked into
 # signed images; state lives in named volumes. The only host bind mounts are absolute, read-only
 # system paths (/proc, /sys, /, the journal and the Docker socket for docker-proxy): the Docker
-# daemon resolves absolute sources on the host, so they mean the same thing under the deployer.
+# daemon resolves absolute sources on the host, so they mean the same thing wherever Compose runs.
 # Relative bind mounts are forbidden (tests/config.sh).
 #
 # There are no secrets in this project.

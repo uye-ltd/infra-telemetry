@@ -25,15 +25,12 @@ is `docs/telemetry-contract.md`. infra-observability's alert rules and dashboard
 
 CI never deploys. On `main`, GitHub-hosted jobs build four images with docker buildx, push
 SHA tags and cosign-sign their digests. `promote` verifies all four before moving any `latest`.
-The deployer verifies `infra-telemetry/.github/workflows/ci.yml@refs/heads/main` and deploys one
-service per descriptor. The order is `/plugins/30-docker-proxy`, `31-alloy-gateway`,
-`32-docker-stats`, `33-alloy-node`: after infra-observability (20–24), whose
-`observability-ingest` network alloy-gateway joins as external. Every descriptor has a blocking
-`on_update` `scripts/wait-healthy.sh`, which uses the deployer-provided `PLUGIN_NAME`.
-
-The deployer updates images, not the server checkout. A fast-forward-only cron updates
-`/home/ghrunner/infra-telemetry`. Compose, descriptors and hooks come from that checkout, so
-protect `main` with required CI checks.
+The infra-ansible executor (`playbooks/telemetry.yml`) verifies
+`infra-telemetry/.github/workflows/ci.yml@refs/heads/main` and that each image's
+`org.opencontainers.image.revision` label equals the commit SHA, then deploys docker-proxy,
+alloy-gateway, docker-stats and alloy-node in that order, after infra-observability, whose
+`observability-ingest` network alloy-gateway joins as external. The executor deploys images and
+Compose files copied by Ansible, not a server checkout.
 
 ## Privilege model
 
@@ -59,8 +56,8 @@ minimal and keep `tests/config.sh` in sync with it.
 - **docker-stats** joins only `telemetry-net` and mounts the proxy socket read-only.
 
 Host bind mounts are allowed only as absolute, read-only system paths. The Docker daemon resolves
-absolute sources on the host, so they behave the same when the deployer runs Compose in its
-container. Relative binds would resolve inside the deployer and are forbidden.
+absolute sources on the host, so they behave the same wherever Compose runs. Relative binds depend on the Compose working directory
+and are forbidden.
 
 `DOCKER_GID` and `JOURNAL_GID` default to 65534 (nogroup), which fails closed. Ansible or
 `scripts/init-env.sh` writes the host's values into `docker/.env` (mode 0644, no secrets).
@@ -92,17 +89,16 @@ image. Its metrics are `container_*` with `job="docker-stats"` (for example
 ```bash
 make test-config     # tests/config.sh, validate-configs.sh, promote-images.sh
 make lint            # shellcheck, hadolint, actionlint, zizmor (digest-pinned images)
-make test-stack      # builds images; deploys like the deployer against a stand-in backend (~2 min)
+make test-stack      # builds images; starts services one by one against a stand-in backend (~2 min)
 make init build up   # local stack (needs infra-observability's ingest network)
 ```
 
 - `tests/config.sh`: exact host bind mounts per service, read-only flags, uid,
-  capabilities, network modes, socket-volume write access, fail-closed GIDs, descriptor and
-  overlay consistency, plugin order.
+  capabilities, network modes, socket-volume write access, fail-closed GIDs.
 - `tests/validate-configs.sh`: `alloy validate` and `alloy fmt` for both configs, and
   `otelcol-contrib validate`, each from its base image.
 - `tests/stack.sh` runs Compose inside a container against a tecnativa proxy, one
-  `up --no-deps` per descriptor plus its hook. It checks every `job` in the contract, port
+  `up --no-deps` per service followed by a health wait. It checks every `job` in the contract, port
   de-duplication, Docker logs, OTLP for all three signals, Docker API allowlist responses (403
   `archive`/`export`/`images`, 405 writes, other uids refused) and `telemetry-net` isolation.
   On Docker Desktop it substitutes `/etc` for `/` and a temporary journal (no rslave, no

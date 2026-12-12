@@ -1,4 +1,4 @@
-# Wrapper around Grafana Alloy for the OTLP gateway. The config is baked in (deployer-managed
+# Wrapper around Grafana Alloy for the OTLP gateway. The config is baked in (executor-deployed
 # services take no configuration from the host) and this repository's CI signs the image.
 #
 # The registry is spelled out so the base image resolves identically on every builder.
@@ -8,7 +8,7 @@ FROM docker.io/grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66d
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-alloy-gateway" \
-      org.opencontainers.image.description="OTLP gateway for UYE applications, deployed via infra-runner"
+      org.opencontainers.image.description="OTLP gateway for UYE applications, deployed by the infra-ansible executor"
 
 # Static busybox gives the healthcheck an HTTP client; the upstream image has none.
 COPY --from=busybox /bin/busybox /bin/busybox

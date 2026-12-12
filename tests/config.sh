@@ -8,17 +8,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 docker compose --env-file /dev/null -f "$root/docker/docker-compose.yml" config --format json > "$tmp/compose.json"
 
-# The overlay extends infra-runner's deployer service; check it against a stand-in base file.
-printf 'services:\n  deployer:\n    image: deployer\n' > "$tmp/runner.yml"
-overlay=(docker compose --env-file /dev/null --project-directory "$root" -f "$tmp/runner.yml" -f "$root/deploy/docker-compose.infra-runner.yml")
-if "${overlay[@]}" config --format json >/dev/null 2>&1; then
-  echo 'overlay must require TELEMETRY_COMPOSE_DIR' >&2; exit 1
-fi
-TELEMETRY_COMPOSE_DIR=/home/ghrunner/infra-telemetry "${overlay[@]}" config --format json > "$tmp/overlay.json"
-
-python3 - "$root" "$tmp/compose.json" "$tmp/overlay.json" <<'PY'
+python3 - "$root" "$tmp/compose.json" <<'PY'
 import json, os, re, sys
-root, compose, overlay = sys.argv[1], json.load(open(sys.argv[2])), json.load(open(sys.argv[3]))
+root, compose = sys.argv[1], json.load(open(sys.argv[2]))
 services = compose["services"]
 expected = {"docker-proxy", "alloy-node", "alloy-gateway", "docker-stats"}
 assert set(services) == expected, sorted(services)
@@ -67,30 +59,5 @@ assert nets["ingest"]["external"] is True and nets["ingest"]["name"] == "observa
 # unreadable.
 assert services["docker-proxy"]["group_add"] == ["65534"]
 assert services["alloy-node"]["group_add"] == ["65534"]
-
-mounts = {v["target"]: v["source"] for v in overlay["services"]["deployer"]["volumes"]}
-assert mounts["/workspace-telemetry"] == "/home/ghrunner/infra-telemetry"
-order = {}
-for f in sorted(os.listdir(f"{root}/deploy")):
-    if not f.endswith(".plugin"):
-        continue
-    kv = dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", open(f"{root}/deploy/{f}").read(), re.M))
-    name = kv["PLUGIN_NAME"]
-    assert f == f"{name}.plugin" and name in expected, f
-    assert kv["PLUGIN_COMPOSE_SERVICE"] == name
-    assert kv["PLUGIN_COMPOSE_PROJECT"] == "infra-telemetry" == compose["name"]
-    assert kv["PLUGIN_COMPOSE_DIR"] == "/workspace-telemetry/docker"
-    assert kv["PLUGIN_IMAGE"] == "ghcr.io/${GITHUB_ORG}/" + name + ":latest"
-    assert kv["PLUGIN_CERT_IDENTITY"].endswith("/infra-telemetry/.github/workflows/ci.yml@refs/heads/main")
-    hook = os.path.normpath(os.path.join(f"{root}/docker", kv["PLUGIN_POST_DEPLOY_0_SCRIPT"]))
-    assert os.access(hook, os.X_OK), hook
-    targets = [t for t, src in mounts.items() if src.endswith(f"/deploy/{f}")]
-    assert len(targets) == 1, (f, targets)
-    m = re.fullmatch(r"/plugins/(3[0-9])-" + re.escape(name) + r"\.plugin", targets[0])
-    assert m, targets[0]
-    order[name] = int(m.group(1))
-assert set(order) == expected
-# The proxy socket must exist before its consumers; the gateway before docker-stats sends to it.
-assert order["docker-proxy"] < order["alloy-gateway"] < order["docker-stats"] < order["alloy-node"], order
 PY
-echo 'compose, privilege and descriptor checks passed'
+echo 'compose and privilege checks passed'

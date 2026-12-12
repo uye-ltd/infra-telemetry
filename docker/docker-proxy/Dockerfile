@@ -12,7 +12,7 @@ FROM docker.io/wollomatic/socket-proxy:1.13.1@sha256:3935b709275e4ec35d6ed5a5c4a
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-docker-proxy" \
-      org.opencontainers.image.description="Read-only, path-allowlisted Docker API socket for UYE telemetry, deployed via infra-runner"
+      org.opencontainers.image.description="Read-only, path-allowlisted Docker API socket for UYE telemetry, deployed by the infra-ansible executor"
 
 # Same owner as alloy-node's copy of the directory: the socket (mode 0600) is shared by uid 473.
 COPY --from=dirs --chown=473:473 /out/run/docker-proxy /run/docker-proxy
