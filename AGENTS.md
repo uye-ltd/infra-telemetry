@@ -23,7 +23,7 @@ is `docs/telemetry-contract.md`. infra-observability's alert rules and dashboard
 
 ## Delivery
 
-CI never deploys. On `main`, self-hosted infra-runner jobs build four images with Buildah, push
+CI never deploys. On `main`, GitHub-hosted jobs build four images with docker buildx, push
 SHA tags and cosign-sign their digests. `promote` verifies all four before moving any `latest`.
 The deployer verifies `infra-telemetry/.github/workflows/ci.yml@refs/heads/main` and deploys one
 service per descriptor. The order is `/plugins/30-docker-proxy`, `31-alloy-gateway`,

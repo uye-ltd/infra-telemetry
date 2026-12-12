@@ -1,7 +1,7 @@
 # Wrapper around the upstream OpenTelemetry Collector (contrib) running only the docker_stats
 # pipeline in config.yaml. The config is baked in and this repository's CI signs the image.
 #
-# The registry is spelled out because Buildah does not resolve short names outside its alias table.
+# The registry is spelled out so the base image resolves identically on every builder.
 FROM docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092 AS busybox
 
 FROM docker.io/otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6

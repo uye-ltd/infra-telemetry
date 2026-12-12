@@ -1,7 +1,7 @@
 # Wrapper around Grafana Alloy for the host-level collector. The config is baked in (deployer-
 # managed services take no configuration from the host) and this repository's CI signs the image.
 #
-# The registry is spelled out because Buildah does not resolve short names outside its alias table.
+# The registry is spelled out so the base image resolves identically on every builder.
 FROM docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092 AS busybox
 
 FROM docker.io/grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66dc1a000222ad927a1c67c6542d13f
