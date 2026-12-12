@@ -116,7 +116,7 @@ has() { [ "$(series "$1")" -ge 1 ]; }
 has_logs() { [ "$(loki "$1")" -ge 1 ]; }
 
 eventually 'host metrics (job="node") missing' has 'node_load1{job="node"}'
-eventually 'probe results (job="blackbox") missing' has 'probe_success{job="blackbox", probe="infra-runner-deployer"}'
+eventually 'probe results (job="blackbox") missing' has 'probe_success{job="blackbox", probe="edge"}'
 eventually 'Alloy self-metrics missing' has 'alloy_build_info{job="alloy", instance="alloy-gateway"} and on() alloy_build_info{job="alloy", instance="alloy-node"}'
 eventually 'docker-stats metrics for the demo container missing' \
   has "container_memory_usage_total_bytes{job=\"docker-stats\", name=\"$demo\", compose_project=\"ci-demo\", compose_service=\"web\"}"

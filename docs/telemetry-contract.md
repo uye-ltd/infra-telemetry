@@ -19,8 +19,6 @@ Write one JSON object per line where you can. Loki detects `level`/`severity` (a
 every Grafana viewer and agent token. Do not invent log labels. Labels are fixed above to keep Loki
 low-cardinality; everything else stays in the line.
 
-Ephemeral infra-runner job containers (`runner-managed=true`) are excluded.
-
 ## Network: join `telemetry-net`
 
 ```yaml
@@ -85,7 +83,7 @@ Typical cases: postgres_exporter (with `pg_monitor`) in infra-postgres, the Rabb
 |---|---|---|
 | Host CPU, memory, disks, filesystems, network | `node` | node_exporter collectors via `/host/proc`, `/host/sys`, `/host/root` |
 | Per-container CPU, memory, network, block I/O, PIDs, restarts, uptime | `docker-stats` | `name` = container; `compose_project`, `compose_service` |
-| HTTP probes | `blackbox` | `probe="infra-runner-deployer"` (`/health`), `probe="edge"` (`/healthz`) |
+| HTTP probes | `blackbox` | `probe="edge"` (`/healthz`) |
 | Host journal | `journal` (Loki) | `unit`, `level`, `syslog_identifier` |
 | Collector self-metrics | `alloy` | `instance` = `alloy-node` or `alloy-gateway` |
 

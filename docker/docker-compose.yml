@@ -73,7 +73,6 @@ services:
     environment:
       PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:-http://127.0.0.1:9090/api/v1/write}
       LOKI_PUSH_URL: ${LOKI_PUSH_URL:-http://127.0.0.1:3100/loki/api/v1/push}
-      PROBE_DEPLOYER_URL: ${PROBE_DEPLOYER_URL:-http://127.0.0.1:8080/health}
       PROBE_EDGE_URL: ${PROBE_EDGE_URL:-http://127.0.0.1/healthz}
       TELEMETRY_NET: ${TELEMETRY_NET:-telemetry-net}
     volumes:

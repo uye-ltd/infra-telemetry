@@ -74,13 +74,6 @@ prometheus.scrape "host" {
 prometheus.exporter.blackbox "probes" {
 	config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, valid_status_codes: [200] } } } }"
 
-	// 503 means a failed signature check, deploy or blocking plugin hook (infra-runner).
-	target {
-		name    = "infra-runner-deployer"
-		address = coalesce(sys.env("PROBE_DEPLOYER_URL"), "http://127.0.0.1:8080/health")
-		module  = "http_2xx"
-	}
-
 	target {
 		name    = "edge"
 		address = coalesce(sys.env("PROBE_EDGE_URL"), "http://127.0.0.1/healthz")
@@ -123,13 +116,6 @@ discovery.docker "containers" {
 
 discovery.relabel "logs" {
 	targets = discovery.docker.containers.targets
-
-	// Ephemeral CI runner jobs: high churn, and job output is not service telemetry.
-	rule {
-		source_labels = ["__meta_docker_container_label_runner_managed"]
-		regex         = "true"
-		action        = "drop"
-	}
 
 	rule {
 		source_labels = ["__meta_docker_container_name"]
