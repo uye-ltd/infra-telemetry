@@ -5,10 +5,10 @@
 # regex. Only what discovery, logs and cAdvisor need is allowed; in particular
 # /containers/{id}/archive and /export (which read files such as /run/secrets/* out of any
 # container) and every write method are refused. The policy is baked into this signed image.
-FROM docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092 AS dirs
+FROM docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS dirs
 RUN mkdir -p /out/run/docker-proxy
 
-FROM docker.io/wollomatic/socket-proxy:1.13.1@sha256:3935b709275e4ec35d6ed5a5c4a1f0d01ed31eec5e7234efc3357ecd47689002
+FROM docker.io/wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-docker-proxy" \
