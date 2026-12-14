@@ -26,7 +26,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 cleanup() {
   DOCKER_HOST='' docker compose -p "$project" -f "$root/docker/docker-compose.yml" down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f "$pfx-prometheus" "$pfx-loki" "$pfx-tempo" "$pfx-proxy" "$demo" >/dev/null 2>&1 || true
+  docker rm -f "$pfx-prometheus" "$pfx-loki" "$pfx-tempo" "$pfx-proxy" "$pfx-nginx-exporter" "$demo" >/dev/null 2>&1 || true
   docker network rm "$telemetry_net" "$ingest_net" "$pfx-deployer" >/dev/null 2>&1 || true
   docker rmi "$pfx-deployer" >/dev/null 2>&1 || true
   docker run --rm -v /tmp:/t "$busybox" rm -rf "/t/$pfx-journal" >/dev/null 2>&1 || true
@@ -54,7 +54,9 @@ docker network create --internal --subnet "${TEST_INGEST_SUBNET:-10.251.0.0/24}"
 # a non-internal network, so they start on the default bridge and then join the ingest network.
 # Fixed ports from a per-run random base: Docker Desktop does not expose Docker-assigned ports to
 # host-network containers, and a fixed port can stay reserved for a while after a previous run.
-prom_port=$((40000 + RANDOM % 20000)) && loki_port=$((prom_port + 1))
+prom_port=$((40000 + RANDOM % 20000))
+loki_port=$((prom_port + 1))
+nginx_exporter_port=$((prom_port + 2))
 docker run -d --name "$pfx-prometheus" -p "127.0.0.1:$prom_port:9090" "$prometheus_image" \
   --config.file=/etc/prometheus/prometheus.yml --web.enable-remote-write-receiver --web.enable-otlp-receiver >/dev/null
 docker network connect --alias prometheus "$ingest_net" "$pfx-prometheus"
@@ -63,10 +65,15 @@ docker network connect --alias loki "$ingest_net" "$pfx-loki"
 docker run -d --name "$pfx-tempo" --network "$ingest_net" --network-alias tempo \
   -v "$root/tests/fixtures/tempo.yml:/etc/tempo.yml:ro" "$tempo_image" -config.file=/etc/tempo.yml >/dev/null
 
+# Stand in for the Ansible-managed NGINX exporter on the host loopback.
+docker run -d --name "$pfx-nginx-exporter" -p "127.0.0.1:$nginx_exporter_port:8080" "$busybox" \
+  sh -c 'mkdir -p /w; printf "nginx_up 1\nnginx_http_requests_total 42\n" > /w/metrics; exec httpd -f -p 8080 -h /w' >/dev/null
+
 {
   printf 'DOCKER_GID=%s\nJOURNAL_GID=%s\nJOURNAL_PATH=%s\n' "$docker_gid" "$journal_gid" "$journal_path"
   printf 'PROMETHEUS_REMOTE_WRITE_URL=http://127.0.0.1:%s/api/v1/write\n' "$prom_port"
   printf 'LOKI_PUSH_URL=http://127.0.0.1:%s/loki/api/v1/push\n' "$loki_port"
+  printf 'NGINX_EXPORTER_ADDRESS=127.0.0.1:%s\n' "$nginx_exporter_port"
   printf 'OBSERVABILITY_INGEST_NET=%s\nTELEMETRY_NET=%s\nTELEMETRY_SUBNET=%s\n' "$ingest_net" "$telemetry_net" "${TEST_SUBNET:-10.251.1.0/24}"
   printf 'ALLOY_NODE_LISTEN=127.0.0.1:52346\n'
   printf 'DOCKER_PROXY_TAG=ci\nALLOY_NODE_TAG=ci\nALLOY_GATEWAY_TAG=ci\nDOCKER_STATS_TAG=ci\n'
@@ -119,6 +126,8 @@ has_logs() { [ "$(loki "$1")" -ge 1 ]; }
 
 eventually 'host metrics (job="node") missing' has 'node_load1{job="node"}'
 eventually 'probe results (job="blackbox") missing' has 'probe_success{job="blackbox", probe="edge"}'
+eventually 'NGINX exporter metrics missing' \
+  has '(up{job="nginx"} == 1) and (nginx_up{job="nginx"} == 1) and nginx_http_requests_total{job="nginx"}'
 eventually 'Alloy self-metrics missing' has 'alloy_build_info{job="alloy", instance="alloy-gateway"} and on() alloy_build_info{job="alloy", instance="alloy-node"}'
 eventually 'docker-stats metrics for the demo container missing' \
   has "container_memory_usage_total_bytes{job=\"docker-stats\", name=\"$demo\", compose_project=\"ci-demo\", compose_service=\"web\"}"

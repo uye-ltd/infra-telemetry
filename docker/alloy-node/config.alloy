@@ -9,6 +9,7 @@
 //   job="node"      host metrics            job="docker-stats"  container metrics (docker-stats)
 //   job="blackbox"  HTTP probes, `probe`    job="docker"        container logs
 //   job="journal"   host journal            job="alloy"         collector self-metrics
+//   job="nginx"     NGINX exporter metrics
 //   app targets:    job = uye.telemetry.job label, else the Compose service name
 
 logging {
@@ -103,6 +104,25 @@ discovery.relabel "probes" {
 
 prometheus.scrape "probes" {
 	targets         = discovery.relabel.probes.output
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.backend.receiver]
+}
+
+// --- NGINX exporter -----------------------------------------------------------------------------
+
+discovery.relabel "nginx" {
+	targets = [{"__address__" = sys.env("NGINX_EXPORTER_ADDRESS")}]
+
+	rule {
+		source_labels = ["__address__"]
+		regex         = ".+"
+		action        = "keep"
+	}
+}
+
+prometheus.scrape "nginx" {
+	targets         = discovery.relabel.nginx.output
+	job_name        = "nginx"
 	scrape_interval = "30s"
 	forward_to      = [prometheus.remote_write.backend.receiver]
 }
