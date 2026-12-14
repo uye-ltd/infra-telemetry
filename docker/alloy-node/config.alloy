@@ -110,8 +110,18 @@ prometheus.scrape "probes" {
 
 // --- NGINX exporter -----------------------------------------------------------------------------
 
+discovery.relabel "nginx" {
+	targets = [{"__address__" = sys.env("NGINX_EXPORTER_ADDRESS")}]
+
+	rule {
+		source_labels = ["__address__"]
+		regex         = ".+"
+		action        = "keep"
+	}
+}
+
 prometheus.scrape "nginx" {
-	targets         = sys.env("NGINX_EXPORTER_ADDRESS") == "" ? [] : [{"__address__" = sys.env("NGINX_EXPORTER_ADDRESS")}]
+	targets         = discovery.relabel.nginx.output
 	job_name        = "nginx"
 	scrape_interval = "30s"
 	forward_to      = [prometheus.remote_write.backend.receiver]
