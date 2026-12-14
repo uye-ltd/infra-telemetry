@@ -73,9 +73,14 @@ alloy-node scrapes every 30 s from the host network, directly on the container's
 `telemetry-net` address. `instance` is the container name; `compose_project` is added. Keep
 metric label cardinality bounded: no user IDs, request IDs or raw paths.
 
-Exporters belong to the repo that owns the service, as nginx-exporter belongs to infra-edge.
-Typical cases: postgres_exporter (with `pg_monitor`) in infra-postgres, the RabbitMQ
-`rabbitmq_prometheus` plugin (port 15692) in infra-rabbitmq, mongodb_exporter in infra-mongodb.
+Each service owner manages its exporter. Typical cases are postgres_exporter (with
+`pg_monitor`) in infra-postgres, the RabbitMQ `rabbitmq_prometheus` plugin (port 15692)
+in infra-rabbitmq, and mongodb_exporter in infra-mongodb.
+
+The edge role in infra-ansible installs the NGINX exporter on the host loopback.
+Setting `NGINX_EXPORTER_ADDRESS=127.0.0.1:9113` in the alloy-node environment makes
+it scrape `/metrics` every 30 seconds with `job="nginx"`. An empty address disables
+this target for local installs without the exporter.
 
 ## Collected without opt-in
 
