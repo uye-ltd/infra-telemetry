@@ -2,9 +2,9 @@
 # pipeline in config.yaml. The config is baked in and this repository's CI signs the image.
 #
 # The registry is spelled out so the base image resolves identically on every builder.
-FROM docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092 AS busybox
+FROM docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS busybox
 
-FROM docker.io/otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6
+FROM docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-docker-stats" \
