@@ -2,9 +2,9 @@
 # services take no configuration from the host) and this repository's CI signs the image.
 #
 # The registry is spelled out so the base image resolves identically on every builder.
-FROM docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092 AS busybox
+FROM docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS busybox
 
-FROM docker.io/grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66dc1a000222ad927a1c67c6542d13f
+FROM docker.io/grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-telemetry" \
       org.opencontainers.image.title="uye-alloy-gateway" \
