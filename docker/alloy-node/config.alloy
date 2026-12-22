@@ -129,9 +129,13 @@ prometheus.scrape "nginx" {
 
 // --- Docker discovery: logs for every container, metrics for labelled ones -----------------------
 
+// One target per container, network and port. The default keeps only the alphabetically first
+// network, which hides telemetry-net from the "apps" rules on a container with several networks.
+// loki.source.docker still reads each container once.
 discovery.docker "containers" {
-	host             = "unix:///run/docker-proxy/docker.sock"
-	refresh_interval = "15s"
+	host                = "unix:///run/docker-proxy/docker.sock"
+	refresh_interval    = "15s"
+	match_first_network = false
 }
 
 discovery.relabel "logs" {
@@ -195,7 +199,7 @@ discovery.relabel "apps" {
 		action        = "keep"
 	}
 
-	// One target per exposed port is discovered; keep the port named by uye.telemetry.port.
+	// Then one target per exposed port is left; keep the port named by uye.telemetry.port.
 	rule {
 		source_labels = ["__meta_docker_port_private"]
 		target_label  = "__meta_docker_container_label_uye_telemetry_port"
