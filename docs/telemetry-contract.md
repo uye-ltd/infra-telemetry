@@ -57,8 +57,8 @@ Put `trace_id` into stdout JSON logs too: Grafana links log lines to traces thro
 
 ## Prometheus scraping
 
-To be scraped instead of pushing, a container must be on `telemetry-net`, **expose** the port
-(`EXPOSE` in the Dockerfile or `expose:` in Compose), and set labels:
+To be scraped instead of pushing, a container must be on `telemetry-net` (other networks
+do not matter), **expose** the port (`EXPOSE` in the Dockerfile or `expose:` in Compose), and set labels:
 
 ```yaml
     expose: ["9100"]

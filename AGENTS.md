@@ -77,7 +77,9 @@ image. Its metrics are `container_*` with `job="docker-stats"` (for example
 - Alloy exporter targets carry `job="integrations/<name>"`, which overrides `job_name`. Set
   `job` with a `discovery.relabel` rule before scraping (see `alloy-node/config.alloy`).
 - App scraping keeps exactly one target per container: `telemetry-net` only, and `keepequal`
-  between `__meta_docker_port_private` and the `uye.telemetry.port` label.
+  between `__meta_docker_port_private` and the `uye.telemetry.port` label. Discovery needs
+  `match_first_network = false`; otherwise a container whose first network by name is another one
+  is not scraped.
 - `loki.source.docker` replays a container's whole log on first sight; `stage.drop` removes
   lines older than 167 h, which Loki would reject.
 - Prometheus derives `job` from OTLP `service.name`. docker-stats sets `service.name` and copies
@@ -99,7 +101,7 @@ make init build up   # local stack (needs infra-observability's ingest network)
   `otelcol-contrib validate`, each from its base image.
 - `tests/stack.sh` runs Compose inside a container against a tecnativa proxy, one
   `up --no-deps` per service followed by a health wait. It checks every `job` in the contract, port
-  de-duplication, Docker logs, OTLP for all three signals, Docker API allowlist responses (403
+  and network de-duplication, Docker logs, OTLP for all three signals, Docker API allowlist responses (403
   `archive`/`export`/`images`, 405 writes, other uids refused) and `telemetry-net` isolation.
   On Docker Desktop it substitutes `/etc` for `/` and a temporary journal (no rslave, no
   journald); CI on Linux also checks root filesystem metrics and the journal.

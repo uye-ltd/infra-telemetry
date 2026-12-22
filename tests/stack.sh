@@ -22,12 +22,13 @@ telemetrygen=ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen
 ingest_net="$pfx-ingest" telemetry_net="$pfx-telemetry"
 journal_dir="/tmp/$pfx-journal"
 demo="$pfx-demo"
+multi="$pfx-multi" first_net="$pfx-a-first" last_net="$pfx-z-last"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 cleanup() {
   DOCKER_HOST='' docker compose -p "$project" -f "$root/docker/docker-compose.yml" down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f "$pfx-prometheus" "$pfx-loki" "$pfx-tempo" "$pfx-proxy" "$pfx-nginx-exporter" "$demo" >/dev/null 2>&1 || true
-  docker network rm "$telemetry_net" "$ingest_net" "$pfx-deployer" >/dev/null 2>&1 || true
+  docker rm -f "$pfx-prometheus" "$pfx-loki" "$pfx-tempo" "$pfx-proxy" "$pfx-nginx-exporter" "$demo" "$multi" >/dev/null 2>&1 || true
+  docker network rm "$telemetry_net" "$ingest_net" "$pfx-deployer" "$first_net" "$last_net" >/dev/null 2>&1 || true
   docker rmi "$pfx-deployer" >/dev/null 2>&1 || true
   docker run --rm -v /tmp:/t "$busybox" rm -rf "/t/$pfx-journal" >/dev/null 2>&1 || true
   rm -f "$root/docker/.env"
@@ -113,6 +114,17 @@ docker run -d --name "$demo" --network "$telemetry_net" --expose 8080 --expose 9
   --label uye.telemetry.scrape=true --label uye.telemetry.port=8080 --label uye.telemetry.job=demo \
   "$busybox" sh -c 'echo "demo started"; mkdir -p /w; printf "demo_up 1\n" > /w/metrics; exec httpd -f -p 8080 -h /w' >/dev/null
 
+# The same on three networks: telemetry-net is neither first nor last by name.
+docker network create "$first_net" >/dev/null
+docker network create "$last_net" >/dev/null
+docker create --name "$multi" --network "$first_net" --expose 8080 --expose 9999 \
+  --label com.docker.compose.project=ci-demo --label com.docker.compose.service=multi \
+  --label uye.telemetry.scrape=true --label uye.telemetry.port=8080 \
+  "$busybox" sh -c 'echo "multi started"; mkdir -p /w; printf "multi_up 1\n" > /w/metrics; exec httpd -f -p 8080 -h /w' >/dev/null
+docker network connect "$telemetry_net" "$multi"
+docker network connect "$last_net" "$multi"
+docker start "$multi" >/dev/null
+
 prom() { curl -s "http://127.0.0.1:$prom_port/api/v1/query" --data-urlencode "query=$1"; }
 series() { prom "$1" | jq '.data.result | length'; }
 loki() { curl -s -G "http://127.0.0.1:$loki_port/loki/api/v1/query_range" --data-urlencode "query=$1" --data-urlencode limit=5 \
@@ -134,6 +146,26 @@ eventually 'docker-stats metrics for the demo container missing' \
 eventually 'labelled app on telemetry-net was not scraped' has "demo_up{job=\"demo\", instance=\"$demo\", compose_project=\"ci-demo\"}"
 [ "$(series 'demo_up')" -eq 1 ] || fail 'app scraped more than once (port de-duplication)'
 eventually 'demo container logs missing' has_logs "{job=\"docker\", container=\"$demo\", compose_project=\"ci-demo\", compose_service=\"web\"} |= \"demo started\""
+
+# Several networks must neither hide a container nor collect it more than once.
+eventually 'labelled app with other networks besides telemetry-net was not scraped' \
+  has "multi_up{job=\"multi\", instance=\"$multi\", compose_project=\"ci-demo\"}"
+eventually 'multi-network container logs missing' has_logs "{job=\"docker\", container=\"$multi\"} |= \"multi started\""
+sleep 65  # a full minute of scrapes and discovery rounds, so duplicates would be visible
+for app in "$demo" "$multi"; do
+  [ "$(series "up{instance=\"$app\"} == 1")" -eq 1 ] || fail "$app does not have exactly one working target"
+  # Two targets with equal labels would share one series but double its samples.
+  scrapes="$(prom "count_over_time(up{instance=\"$app\"}[1m])" | jq -r '.data.result[0].value[1]')"
+  [ "$scrapes" -le 3 ] || fail "$app is scraped more often than every 30 s ($scrapes times in a minute)"
+done
+# Loki drops exact repeats, so ask Alloy itself: one log reader per container.
+readers="$(docker run --rm --network host "$curl_image" -s \
+  http://127.0.0.1:52346/api/v0/web/components/loki.source.docker.containers)"
+for app in "$demo" "$multi"; do
+  count="$(jq --arg id "$(docker inspect "$app" --format '{{.Id}}')" \
+    '[.debugInfo[] | select(.name == "targets_info") | .body[] | select(.name == "id" and .value.value == $id)] | length' <<< "$readers")"
+  [ "$count" -eq 1 ] || fail "$app has $count log readers"
+done
 if [ "$desktop" = false ]; then
   eventually 'root filesystem metrics missing' has 'node_filesystem_size_bytes{job="node", mountpoint="/"}'
 fi
