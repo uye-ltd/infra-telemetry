@@ -31,6 +31,9 @@ cleanup() {
   docker network rm "$telemetry_net" "$ingest_net" "$pfx-deployer" "$first_net" "$last_net" >/dev/null 2>&1 || true
   docker rmi "$pfx-deployer" >/dev/null 2>&1 || true
   docker run --rm -v /tmp:/t "$busybox" rm -rf "/t/$pfx-journal" >/dev/null 2>&1 || true
+  if [ "${desktop:-true}" = false ]; then
+    docker run --rm -v /var/lib:/l "$busybox" sh -c "rm -f /l/node-exporter/$pfx.prom; rmdir /l/node-exporter" >/dev/null 2>&1 || true
+  fi
   rm -f "$root/docker/.env"
 }
 [ ! -e "$root/docker/.env" ] || fail 'integration test refuses to overwrite docker/.env'
@@ -47,6 +50,12 @@ if [ "$desktop" = true ] || ! docker run --rm -v /var/log:/l:ro "$busybox" test 
 else
   journal_path=/var/log/journal real_journal=true
   journal_gid="$(docker run --rm -v /var/log/journal:/j:ro "$busybox" stat -c %g /j)"
+fi
+
+# A host job's metric file. Docker Desktop mounts /etc instead of /, so only Linux checks it.
+if [ "$desktop" = false ]; then
+  docker run --rm -v /var/lib:/l "$busybox" \
+    sh -c "mkdir -p /l/node-exporter && echo 'host_job_up 1' > /l/node-exporter/$pfx.prom && chmod 644 /l/node-exporter/$pfx.prom"
 fi
 
 # --- Stand-in backend: the same upstream stores, on an internal ingest network.
@@ -168,6 +177,7 @@ for app in "$demo" "$multi"; do
 done
 if [ "$desktop" = false ]; then
   eventually 'root filesystem metrics missing' has 'node_filesystem_size_bytes{job="node", mountpoint="/"}'
+  eventually 'metric file of a host job missing' has 'host_job_up{job="node"}'
 fi
 if [ "$real_journal" = true ]; then
   eventually 'host journal missing' has_logs '{job="journal"}'

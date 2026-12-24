@@ -51,6 +51,11 @@ prometheus.exporter.unix "host" {
 	netdev {
 		device_exclude = "^(veth.*|br-.*)$"
 	}
+
+	// Metrics that host jobs write to *.prom files, for example the mail backup (infra-ansible).
+	textfile {
+		directory = "/host/root/var/lib/node-exporter"
+	}
 }
 
 // Exporter targets carry job="integrations/<name>", which wins over job_name; set the contract
