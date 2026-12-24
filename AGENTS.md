@@ -80,6 +80,8 @@ image. Its metrics are `container_*` with `job="docker-stats"` (for example
   between `__meta_docker_port_private` and the `uye.telemetry.port` label. Discovery needs
   `match_first_network = false`; otherwise a container whose first network by name is another one
   is not scraped.
+- `job="node"` also carries the metrics that host jobs write to `/var/lib/node-exporter/*.prom`
+  (textfile collector). infra-ansible owns the directory; files must be readable for uid 473.
 - `loki.source.docker` replays a container's whole log on first sight; `stage.drop` removes
   lines older than 167 h, which Loki would reject.
 - Prometheus derives `job` from OTLP `service.name`. docker-stats sets `service.name` and copies
